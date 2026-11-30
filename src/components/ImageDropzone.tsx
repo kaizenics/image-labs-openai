@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { ImagePlus, X } from "lucide-react";
+import { toast } from "sonner";
+import { DRAG_IMAGE_URL_TYPE } from "./taskActions";
 import type { InputImageFile } from "../types";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -43,6 +46,7 @@ export function ImageDropzone({
   sizeLabel = (width, height) => `${width}×${height}`,
   children,
 }: ImageDropzoneProps) {
+  const { t } = useTranslation();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
   const hasImages = images.length > 0;
@@ -74,6 +78,18 @@ export function ImageDropzone({
     const files = event.dataTransfer?.files;
     if (files && files.length > 0) {
       void onAdd(files);
+      return;
+    }
+    // A result image dragged from the task queue carries its URL instead of a file.
+    const url = event.dataTransfer?.getData(DRAG_IMAGE_URL_TYPE);
+    if (url) {
+      void fetch(url)
+        .then((response) => response.blob())
+        .then((blob) => {
+          const type = blob.type || "image/png";
+          return onAdd([new File([blob], `result.${type.split("/")[1] || "png"}`, { type })]);
+        })
+        .catch(() => toast.error(t("tasks.messages.dropFailed")));
     }
   }
 

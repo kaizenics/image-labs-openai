@@ -18,8 +18,9 @@ interface PromptLibraryProps {
   onRemoveHistory: (prompt: string) => void;
 }
 
-function Row({ label, title, removeLabel, onPick, onRemove }: {
+function Row({ label, title, thumbnail, removeLabel, onPick, onRemove }: {
   label: string;
+  thumbnail?: string;
   title: string;
   removeLabel: string;
   onPick: () => void;
@@ -33,6 +34,7 @@ function Row({ label, title, removeLabel, onPick, onRemove }: {
         className="min-w-0 flex-1 truncate rounded-sm px-2 py-1.5 text-left text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         onClick={onPick}
       >
+        {thumbnail ? <img src={thumbnail} alt="" className="mr-2 inline-block size-6 rounded-sm object-cover align-middle" /> : null}
         {label}
       </button>
       <button
@@ -75,6 +77,7 @@ export function PromptLibrary({ history, presets, canSave, onApplyPrompt, onAppl
                   <Row
                     key={preset.id}
                     label={preset.name}
+                    thumbnail={preset.thumbnail}
                     title={`${preset.prompt} · ${preset.size}`}
                     removeLabel={t("generation.promptLibrary.remove")}
                     onPick={() => { onApplyPreset(preset); setOpen(false); }}

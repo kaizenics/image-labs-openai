@@ -57,7 +57,7 @@ const PROVIDER_PRESETS: Array<{
 ];
 
 // Native Gemini API models. The picker also accepts any custom id, or fetch the list from your key.
-const GEMINI_IMAGE_MODEL_PRESETS: ModelOption[] = [
+export const GEMINI_IMAGE_MODEL_PRESETS: ModelOption[] = [
   { id: "gemini-3-pro-image-preview", note: "best quality" },
   { id: "gemini-2.5-flash-image", note: "fast" },
 ];
@@ -68,7 +68,7 @@ const GEMINI_VISION_MODEL_PRESETS: ModelOption[] = [
 ];
 
 // OpenAI Images API models (developers.openai.com, Nov 2026). Anything else goes through "Custom model".
-const IMAGE_MODEL_PRESETS: ModelOption[] = [
+export const IMAGE_MODEL_PRESETS: ModelOption[] = [
   { id: "gpt-image-2", note: "newest" },
   { id: "gpt-image-1.5" },
   { id: "gpt-image-1" },

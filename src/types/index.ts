@@ -112,6 +112,11 @@ export interface ImageTask {
   estimatedCostUsd?: number;
   /** Cost calculation method used. */
   costMethod?: "per-image" | "per-token" | "unknown";
+  starred?: boolean;
+  /** Free-form user note. */
+  note?: string;
+  /** Task this one was derived from (variation, rerun, reuse), for the "what changed" line. */
+  parentId?: string;
 }
 
 export interface ImageCacheStats {

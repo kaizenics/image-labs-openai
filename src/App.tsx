@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Crop, FilePen, Images, Layers, PlugZap, ScanEye, Sparkles, Trash2, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -7,8 +7,9 @@ import { Header } from "./components/Header";
 import { ImageLibrary } from "./components/ImageLibrary";
 import { ImagePreviewModal, type PreviewState } from "./components/ImagePreviewModal";
 import { Notice } from "./components/Notice";
-import { SettingsPanel } from "./components/SettingsPanel";
-import { TaskQueue } from "./components/TaskQueue";
+import { GEMINI_IMAGE_MODEL_PRESETS, IMAGE_MODEL_PRESETS, SettingsPanel } from "./components/SettingsPanel";
+import { TaskQueue, type QueueActions } from "./components/TaskQueue";
+import type { QuickEdit } from "./components/taskActions";
 import { VisionPanel } from "./components/VisionPanel";
 import { BatchRenamePanel } from "./components/BatchRenamePanel";
 import { ImageToolsPanel } from "./components/ImageToolsPanel";
@@ -31,6 +32,9 @@ import {
 
 
 import { useImageTasks } from "./hooks/useImageTasks";
+import { usePromptLibrary } from "./hooks/usePromptLibrary";
+import { isGeminiNative } from "./api/geminiProvider";
+import { generateThumbnail } from "./lib/thumbnail";
 import { useSettings } from "./hooks/useSettings";
 import { toFriendlyError } from "./lib/errors";
 import { parseAdvancedJson } from "./lib/parseAdvancedJson";
@@ -44,6 +48,15 @@ import { MAX_EXPANDED_PROMPTS, createBatchId, parsePromptList } from "./lib/prom
 import { downloadBatchZip, getTaskBatchId } from "./lib/batchExport";
 import type { AppSettings, BatchFormState, GenerateFormState, ImageTask, InputImageFile, ReuseParamsPayload, VisionFormState } from "./types";
 
+
+
+/** Prompts for the one-click edits in the task menu. The image models have no dedicated upscale endpoint. */
+const QUICK_EDIT_PROMPTS: Record<QuickEdit, string> = {
+  removeBackground:
+    "Remove the background completely and make it transparent. Keep the subject exactly as it is: same pose, colours, details and edges.",
+  enhance:
+    "Recreate this exact image with sharper focus, finer detail and cleaner edges. Do not change the composition, subject, colours or style.",
+};
 
 function validateRequest(
   settings: AppSettings,
@@ -196,6 +209,8 @@ export default function App() {
     addBatchTasks,
     retryBatchErrors,
     retryTask,
+    enqueueDerivedTasks,
+    patchTask,
 
     cancelTask,
     removeTask,
@@ -204,11 +219,14 @@ export default function App() {
     clearTasks,
     getPendingInputs,
   } = useImageTasks(settings);
+  const { savePreset } = usePromptLibrary();
+  // Task whose params were last loaded into the form, so the next Generate can show what changed.
+  const reuseParentRef = useRef<string | undefined>(undefined);
 
 
-  const openPreview = useCallback((url: string, gallery: string[] = []) => {
+  const openPreview = useCallback((url: string, gallery: string[] = [], ids?: string[]) => {
     const index = gallery.indexOf(url);
-    setPreview(index >= 0 ? { urls: gallery, index } : { urls: [url], index: 0 });
+    setPreview(index >= 0 ? { urls: gallery, index, ids } : { urls: [url], index: 0 });
   }, []);
   const navigatePreview = useCallback((index: number) => {
     setPreview((current) => (current ? { ...current, index } : current));
@@ -240,6 +258,7 @@ export default function App() {
   }, []);
 
 const handleReuseParams = useCallback((payload: ReuseParamsPayload) => {
+    reuseParentRef.current = undefined;
     // Gemini models store auto-derived aspect_ratio / image_size in
     // extraParams and an auto-appended "--ar X:Y" in the prompt. Restoring
     // them verbatim locks the size — subsequent form.size changes get
@@ -406,7 +425,10 @@ const handleReuseParams = useCallback((payload: ReuseParamsPayload) => {
 
   const handleReuseTask = useCallback(
     (task: ImageTask) => {
-      void buildReusePayloadFromTask(task).then(handleReuseParams);
+      void buildReusePayloadFromTask(task).then((payload) => {
+        handleReuseParams(payload);
+        reuseParentRef.current = task.id;
+      });
     },
     [buildReusePayloadFromTask, handleReuseParams],
   );
@@ -458,6 +480,110 @@ const handleReuseParams = useCallback((payload: ReuseParamsPayload) => {
     toast.success(t("tasks.messages.promptLoaded"));
   }, [t]);
 
+  /** Reference images for deriving from an edit task: in memory first, then the cached copy. */
+  const inputsForTask = useCallback(
+    async (task: ImageTask) => {
+      if (task.mode !== "edit") return null;
+      const memory = getPendingInputs(task.id);
+      return memory?.images.length ? memory : await getCachedInputs(task.id).catch(() => null);
+    },
+    [getPendingInputs],
+  );
+
+  const deriveFromTask = useCallback(
+    async (task: ImageTask, count: number, model?: string) => {
+      const inputs = await inputsForTask(task);
+      if (task.mode === "edit" && !inputs) {
+        toast.error(t("tasks.messages.editInputsDropped"));
+        return;
+      }
+      enqueueDerivedTasks({ parent: task, count, model, inputs });
+      toast.success(t("tasks.messages.queued", { count }));
+    },
+    [enqueueDerivedTasks, inputsForTask, t],
+  );
+
+  const imageFileOf = useCallback(async (task: ImageTask) => {
+    const blob = await (await fetch(task.imageUrl as string)).blob();
+    const type = blob.type || "image/png";
+    return new File([blob], `source.${type.split("/")[1] || "png"}`, { type });
+  }, []);
+
+  const quickEdit = useCallback(
+    async (task: ImageTask, kind: QuickEdit) => {
+      if (!task.imageUrl) return;
+      try {
+        const image = await prepareInputImage(await imageFileOf(task), { strictPngOnly: modelRequiresStrictPng(task.model) });
+        URL.revokeObjectURL(image.previewUrl);
+        enqueueDerivedTasks({
+          parent: task,
+          count: 1,
+          prompt: QUICK_EDIT_PROMPTS[kind],
+          // shortcut: only the gpt-image-1 family is known to accept transparent output; other models rely on the prompt alone.
+          extraParams:
+            kind === "removeBackground" && /^gpt-image-1/.test(task.model)
+              ? { background: "transparent", output_format: "png" }
+              : undefined,
+          inputs: { images: [image.file], mask: null },
+        });
+        toast.success(t("tasks.messages.queued", { count: 1 }));
+      } catch (error) {
+        toast.error(toFriendlyError(error, { unknown: t("errors.unknown"), requestFailed: t("errors.requestFailed") }));
+      }
+    },
+    [enqueueDerivedTasks, imageFileOf, t],
+  );
+
+  const savePresetFromTask = useCallback(
+    async (task: ImageTask) => {
+      const { prompt, extraParams } = stripGeminiSizeArtifacts(
+        task.model,
+        task.prompt,
+        task.extraParams && stripInternalParams(task.extraParams),
+      );
+      const thumbnail = task.imageUrl ? await imageFileOf(task).then(generateThumbnail).catch(() => undefined) : undefined;
+      const saved = savePreset({
+        prompt,
+        size: task.size,
+        advancedJson: extraParams && Object.keys(extraParams).length ? JSON.stringify(extraParams, null, 2) : "",
+        thumbnail,
+      });
+      if (saved) toast.success(t("tasks.messages.presetSaved"));
+    },
+    [imageFileOf, savePreset, t],
+  );
+
+  const toggleStarById = useCallback(
+    (id: string) => patchTask(id, { starred: !tasks.find((task) => task.id === id)?.starred }),
+    [patchTask, tasks],
+  );
+
+  const queueModels = useMemo(() => {
+    const presets = (isGeminiNative(settings.baseUrl) ? GEMINI_IMAGE_MODEL_PRESETS : IMAGE_MODEL_PRESETS).map((option) => option.id);
+    const used = tasks.flatMap((task) => (task.mode === "vision" ? [] : [task.model]));
+    return [...new Set([settings.model.trim(), ...presets, ...used].filter(Boolean))];
+  }, [settings.baseUrl, settings.model, tasks]);
+
+  const queueActions = useMemo<QueueActions>(
+    () => ({
+      retry: retryTask,
+      cancel: cancelTask,
+      remove: removeTask,
+      clearImage: clearTaskImage,
+      reuseParams: handleReuseTask,
+      editImage: (url) => void handleEditImage(url),
+      useAsPrompt: handleUseAsPrompt,
+      toggleStar: (task) => patchTask(task.id, { starred: !task.starred }),
+      savePreset: (task) => void savePresetFromTask(task),
+      variations: (task, count) => void deriveFromTask(task, count),
+      quickEdit: (task, kind) => void quickEdit(task, kind),
+      rerunWithModel: (task, model) => void deriveFromTask(task, 1, model),
+      models: queueModels,
+    }),
+    [retryTask, cancelTask, removeTask, clearTaskImage, handleReuseTask, handleEditImage, handleUseAsPrompt, patchTask, savePresetFromTask, deriveFromTask, quickEdit, queueModels],
+  );
+
+
   const handleEnhancePrompt = useCallback(
     (prompt: string) =>
       enhancePromptAuto({ apiKey: settings.apiKey, baseUrl: settings.baseUrl, model: settings.visionModel, prompt }),
@@ -479,7 +605,8 @@ const handleReuseParams = useCallback((payload: ReuseParamsPayload) => {
         invalidJson: t("errors.advancedJsonInvalid"),
         mustBeObject: t("errors.advancedJsonObject"),
       });
-      addTasks(normalizedForm, extraParams);
+      addTasks(normalizedForm, extraParams, reuseParentRef.current);
+      reuseParentRef.current = undefined;
       showOutput();
       // Keep inputImages/maskImage in the form — user may want to tweak the
       // prompt and re-submit. Revoking their object URLs here would break
@@ -757,17 +884,7 @@ const handleReuseParams = useCallback((payload: ReuseParamsPayload) => {
 
             <div className="mx-auto max-w-[1400px] p-4 md:p-6">
               <TabsContent value="tasks" className="mt-0">
-                <TaskQueue
-                  tasks={tasks}
-                  onPreview={openPreview}
-                  onRetry={retryTask}
-                  onCancel={cancelTask}
-                  onRemove={removeTask}
-                  onClearTaskImage={clearTaskImage}
-                  onReuseParams={handleReuseTask}
-                  onEditImage={handleEditImage}
-                  onUseAsPrompt={handleUseAsPrompt}
-                />
+                <TaskQueue tasks={tasks} actions={queueActions} onPreview={openPreview} onPatchTask={patchTask} />
               </TabsContent>
               <TabsContent value="library" className="mt-0">
                 <ImageLibrary
@@ -820,7 +937,14 @@ const handleReuseParams = useCallback((payload: ReuseParamsPayload) => {
           );
         })}
       </nav>
-      <ImagePreviewModal preview={preview} onNavigate={navigatePreview} onClose={closePreview} />
+      <ImagePreviewModal
+        preview={preview}
+        onNavigate={navigatePreview}
+        onClose={closePreview}
+        onEdit={(url) => void handleEditImage(url)}
+        onToggleStar={toggleStarById}
+        isStarred={(id) => Boolean(tasks.find((task) => task.id === id)?.starred)}
+      />
     </div>
   );
 }

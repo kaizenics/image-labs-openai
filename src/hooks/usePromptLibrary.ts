@@ -8,6 +8,8 @@ export interface PromptPreset {
   prompt: string;
   size: string;
   advancedJson: string;
+  /** Small data-URL preview, set when saved from a result. */
+  thumbnail?: string;
 }
 
 const HISTORY_LIMIT = 30;
