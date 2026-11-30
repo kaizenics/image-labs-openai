@@ -35,7 +35,6 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { Disclosure } from "./Disclosure";
 import { Notice } from "./Notice";
 
 import type { ImageTask } from "../types";
@@ -149,15 +148,6 @@ export function formatTaskDebug(task: ImageTask, errorText: string) {
   );
 }
 
-function MetaItem({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="min-w-0">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="mt-0.5 break-all font-mono tabular-nums text-foreground">{children}</dd>
-    </div>
-  );
-}
-
 export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCancel, onRemove, onClearImage, onReuseParams, onEditImage, onUseAsPrompt }: TaskCardProps) {
   const { t } = useTranslation();
   const [messageKey, setMessageKey] = useState<string>("");
@@ -249,7 +239,6 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
       ? t(task.error)
       : task.error
     : "";
-  const debugText = hasDebug ? formatTaskDebug(task, errorText) : "";
   const placeholderText = isVisionTask
     ? task.status === "running"
       ? t("tasks.analyzing")
@@ -267,152 +256,212 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
     </Button>
   );
 
+  const actionsMenu = (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={t("tasks.actions.more")}>
+              <MoreHorizontal aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{t("tasks.actions.more")}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="w-48">
+        {isVisionTask ? (
+          <>
+            <DropdownMenuItem disabled={!hasOutputText} onSelect={() => void handleCopyOutputText()}>
+              <Copy aria-hidden="true" />
+              {t("tasks.actions.copyOutput")}
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!hasOutputText} onSelect={() => handleDownloadOutputText()}>
+              <FileDown aria-hidden="true" />
+              {t("tasks.actions.downloadText")}
+            </DropdownMenuItem>
+          </>
+        ) : (
+          <DropdownMenuItem disabled={!hasImage} onSelect={() => void handleCopyImage()}>
+            <Link aria-hidden="true" />
+            {t("tasks.actions.copyImageUrl")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={() => void handleCopyPrompt()}>
+          <Copy aria-hidden="true" />
+          {t("tasks.actions.copyPrompt")}
+        </DropdownMenuItem>
+        <DropdownMenuItem disabled={!hasDebug} onSelect={() => void handleCopyDebug()}>
+          <Bug aria-hidden="true" />
+          {t("tasks.actions.copyDebug")}
+        </DropdownMenuItem>
+        {!isVisionTask ? (
+          <DropdownMenuItem disabled={!hasStoredImage} onSelect={() => handleClearImage()}>
+            <ImageOff aria-hidden="true" />
+            {t("tasks.actions.deleteImageCache")}
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem
+          className="text-destructive focus:bg-destructive-soft focus:text-destructive"
+          onSelect={() => onRemove(task.id)}
+        >
+          <Trash2 aria-hidden="true" />
+          {t("tasks.actions.delete")}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  const costText =
+    task.estimatedCostUsd != null
+      ? formatCostUsd(task.estimatedCostUsd)
+      : task.status === "success"
+        ? t("tasks.fields.costUnknown")
+        : null;
+  const tokensText =
+    task.usage && (task.usage.inputTokens || task.usage.outputTokens)
+      ? [
+          task.usage.inputTokens != null ? `${t("tasks.fields.tokensIn")} ${task.usage.inputTokens.toLocaleString()}` : null,
+          task.usage.outputTokens != null ? `${t("tasks.fields.tokensOut")} ${task.usage.outputTokens.toLocaleString()}` : null,
+        ]
+          .filter(Boolean)
+          .join(" / ")
+      : null;
+  const metaParts = [
+    task.model,
+    isVisionTask ? `${task.inputImageCount ?? 0} img · ${task.visionDetail ?? "-"}` : task.size,
+    tokensText,
+    costText,
+    task.startedAt ? formatElapsed(task) : null,
+  ].filter(Boolean);
+
   return (
-    <article className="overflow-hidden rounded-lg border bg-card text-card-foreground">
-      <div className="grid md:grid-cols-[240px_1fr]">
-        <div className="flex items-center justify-center border-b bg-muted md:border-b-0 md:border-r">
-          {isVisionTask ? (
-            <div className="flex min-h-48 w-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
-              {task.inputThumbnail ? (
-                <img
-                  className="size-20 rounded-md border object-cover"
-                  src={task.inputThumbnail}
-                  alt={t("tasks.fields.inputImages")}
-                />
-              ) : (
-                <span className="grid size-12 place-items-center rounded-md border bg-background">
-                  <ScanText aria-hidden="true" className="size-5" />
-                </span>
-              )}
-              <span className="flex items-center gap-1.5 text-xs">
-                {task.status === "running" ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin text-brand" /> : null}
-                {placeholderText}
+    <article className="group/card flex flex-col overflow-hidden rounded-lg border bg-card text-card-foreground">
+      <div className="relative border-b bg-muted">
+        {isVisionTask ? (
+          <div className="flex min-h-48 w-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
+            {task.inputThumbnail ? (
+              <img className="size-20 rounded-md border object-cover" src={task.inputThumbnail} alt={t("tasks.fields.inputImages")} />
+            ) : (
+              <span className="grid size-12 place-items-center rounded-md border bg-background">
+                <ScanText aria-hidden="true" className="size-5" />
               </span>
-            </div>
-          ) : (
-            <div className="relative max-h-80 w-full" style={{ aspectRatio: aspectRatioOf(task.size) }}>
-              {task.imageUrl ? (
-                <button
-                  type="button"
-                  className="size-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  onClick={() => onPreview(task.imageUrl as string)}
-                  aria-label={t("tasks.previewGeneratedImage")}
-                >
-                  <img className="size-full object-contain" src={task.imageUrl} alt={task.prompt} loading="lazy" />
-                </button>
-              ) : canCancel ? (
-                <>
-                  <Skeleton className="absolute inset-0 rounded-none" />
-                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
-                    <Loader2 aria-hidden="true" className="size-5 animate-spin text-brand" />
-                    {placeholderText}
-                  </div>
-                </>
-              ) : (
+            )}
+            <span className="flex items-center gap-1.5 text-xs">
+              {task.status === "running" ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin text-brand" /> : null}
+              {placeholderText}
+            </span>
+          </div>
+        ) : (
+          <div
+            className="relative max-h-96 w-full"
+            style={{
+              aspectRatio: aspectRatioOf(task.size),
+              // Checkerboard so transparent PNGs read as transparent, not as floating on grey.
+              ...(hasImage && {
+                backgroundImage:
+                  "conic-gradient(rgb(128 128 128 / 0.14) 25%, transparent 0 50%, rgb(128 128 128 / 0.14) 0 75%, transparent 0)",
+                backgroundSize: "16px 16px",
+              }),
+            }}
+          >
+            {task.imageUrl ? (
+              <button
+                type="button"
+                className="size-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => onPreview(task.imageUrl as string)}
+                aria-label={t("tasks.previewGeneratedImage")}
+              >
+                <img className="size-full object-contain" src={task.imageUrl} alt={task.prompt} loading="lazy" />
+              </button>
+            ) : canCancel ? (
+              <>
+                <Skeleton className="absolute inset-0 rounded-none" />
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
-                  {canRetry ? (
-                    <ImageOff aria-hidden="true" className="size-5" />
-                  ) : (
-                    <ImageIcon aria-hidden="true" className="size-5" />
-                  )}
+                  <Loader2 aria-hidden="true" className="size-5 animate-spin text-brand" />
                   {placeholderText}
                 </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="flex min-w-0 flex-col gap-4 p-4">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <StatusBadge status={task.status} live>
-              {t(`tasks.status.${task.status}`)}
-            </StatusBadge>
-            <span className="font-mono text-xs tabular-nums text-muted-foreground">
-              {t("tasks.elapsed", { value: formatElapsed(task) })}
-            </span>
-            <time className="font-mono text-xs tabular-nums text-muted-foreground" dateTime={new Date(task.createdAt).toISOString()}>
-              {new Date(task.createdAt).toLocaleString()}
-            </time>
-            {task.imageCached ? (
-              <Badge variant="outline" className="font-medium text-muted-foreground">
-                {t("tasks.cache.cachedBadge")}
-              </Badge>
-            ) : null}
-          </div>
-
-          <p className="line-clamp-3 text-sm leading-6">{task.prompt}</p>
-
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-xs sm:grid-cols-3">
-            <MetaItem label={t("tasks.fields.model")}>{task.model}</MetaItem>
-            {isVisionTask ? (
-              <>
-                <MetaItem label={t("tasks.fields.inputImages")}>{task.inputImageCount ?? 0}</MetaItem>
-                <MetaItem label={t("tasks.fields.detail")}>{task.visionDetail ?? "-"}</MetaItem>
               </>
             ) : (
-              <>
-                <MetaItem label={t("tasks.fields.size")}>{task.size}</MetaItem>
-                <MetaItem label={t("tasks.fields.format")}>{task.responseFormat}</MetaItem>
-              </>
-            )}
-            {task.usage && (task.usage.inputTokens || task.usage.outputTokens) ? (
-              <MetaItem label={t("tasks.fields.tokens")}>
-                {task.usage.inputTokens != null && (
-                  <span>{t("tasks.fields.tokensIn")} {task.usage.inputTokens.toLocaleString()}</span>
-                )}
-                {task.usage.outputTokens != null && (
-                  <span className="ml-2">{t("tasks.fields.tokensOut")} {task.usage.outputTokens.toLocaleString()}</span>
-                )}
-                {task.estimatedCostUsd != null && (
-                  <span className="ml-2 text-muted-foreground">≈ {formatCostUsd(task.estimatedCostUsd)}</span>
-                )}
-              </MetaItem>
-            ) : task.estimatedCostUsd != null ? (
-              <MetaItem label={t("tasks.fields.cost")}>
-                {formatCostUsd(task.estimatedCostUsd)}
-                <span className="ml-1 text-muted-foreground">
-                  ({task.costMethod === "per-token" ? "token" : "img"})
-                </span>
-              </MetaItem>
-            ) : task.status === "success" ? (
-              <div className="min-w-0">
-                <dt className="text-muted-foreground">{t("tasks.fields.cost")}</dt>
-                <dd className="mt-0.5 text-muted-foreground">{t("tasks.fields.costUnknown")}</dd>
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
+                {canRetry ? <ImageOff aria-hidden="true" className="size-5" /> : <ImageIcon aria-hidden="true" className="size-5" />}
+                {placeholderText}
               </div>
-            ) : null}
-          </dl>
+            )}
+          </div>
+        )}
 
-          {hasOutputText ? (
-            <div className="rounded-md border bg-muted/40">
-              <p className="border-b px-3 py-2 text-xs font-medium text-muted-foreground">{t("tasks.outputText")}</p>
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-sans text-sm leading-6">
-                {task.outputText}
-              </pre>
-            </div>
+        <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center gap-1.5">
+          <StatusBadge status={task.status} live className="bg-background/85 backdrop-blur">
+            {t(`tasks.status.${task.status}`)}
+          </StatusBadge>
+          {task.imageCached ? (
+            <Badge variant="outline" className="bg-background/85 font-medium text-muted-foreground backdrop-blur">
+              {t("tasks.cache.cachedBadge")}
+            </Badge>
           ) : null}
+        </div>
 
-          {errorText ? (
-            <Notice variant={task.status === "cancelled" ? "warning" : "error"} action={canRetry ? retryButton : undefined}>
-              <span className="break-words">{errorText}</span>
-            </Notice>
+        {/* Always visible on touch; revealed on hover/focus where a pointer can hover. */}
+        <div className="absolute bottom-2 right-2 flex items-center gap-0.5 rounded-md border bg-background/85 p-0.5 shadow-sm backdrop-blur transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:has-[[data-state=open]]:opacity-100">
+          {!isVisionTask && hasImage ? (
+            <>
+              <IconAction label={t("tasks.actions.download")} icon={Download} onClick={() => void handleDownload()} />
+              <IconAction label={t("tasks.actions.copyImage")} icon={ClipboardCopy} onClick={() => void handleCopyImageFile()} />
+              <IconAction label={t("tasks.actions.editImage")} icon={Wand2} onClick={() => task.imageUrl && onEditImage(task.imageUrl)} />
+            </>
           ) : null}
-
-          {debugText ? (
-            <Disclosure title={t("tasks.debugDetails")} className="text-xs">
-              <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-xs text-muted-foreground">
-                {debugText}
-              </pre>
-            </Disclosure>
+          {isVisionTask && hasOutputText ? (
+            <IconAction label={t("tasks.actions.useAsPrompt")} icon={Sparkles} onClick={() => task.outputText && onUseAsPrompt(task.outputText)} />
           ) : null}
-
-          {messageKey ? (
-            <p role="status" className="flex items-center gap-1.5 text-xs text-success">
-              <Check aria-hidden="true" className="size-3.5" />
-              {t(messageKey)}
-            </p>
+          {!isVisionTask ? (
+            <IconAction label={t("tasks.actions.reuseParams")} icon={SlidersHorizontal} onClick={() => onReuseParams(task)} />
           ) : null}
+          {actionsMenu}
+        </div>
+      </div>
 
-          <div className="mt-auto flex flex-wrap items-center gap-1.5">
+      <div className="flex min-w-0 flex-col gap-3 p-3">
+        <p className="line-clamp-2 text-sm leading-6" title={task.prompt}>
+          {task.prompt}
+        </p>
+
+        <p className="flex flex-wrap items-center gap-x-1.5 font-mono text-xs tabular-nums text-muted-foreground">
+          {metaParts.map((part, index) => (
+            <span key={index} className="break-all">
+              {index > 0 ? <span aria-hidden="true" className="mr-1.5">·</span> : null}
+              {part}
+            </span>
+          ))}
+          <time className="sr-only" dateTime={new Date(task.createdAt).toISOString()}>
+            {new Date(task.createdAt).toLocaleString()}
+          </time>
+        </p>
+
+        {hasOutputText ? (
+          <div className="rounded-md border bg-muted/40">
+            <p className="border-b px-3 py-2 text-xs font-medium text-muted-foreground">{t("tasks.outputText")}</p>
+            <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-sans text-sm leading-6">
+              {task.outputText}
+            </pre>
+          </div>
+        ) : null}
+
+        {errorText ? (
+          <Notice variant={task.status === "cancelled" ? "warning" : "error"} action={canRetry ? retryButton : undefined}>
+            <span className="break-words">{errorText}</span>
+          </Notice>
+        ) : null}
+
+        {messageKey ? (
+          <p role="status" className="flex items-center gap-1.5 text-xs text-success">
+            <Check aria-hidden="true" className="size-3.5" />
+            {t(messageKey)}
+          </p>
+        ) : null}
+
+        {(canRetry && !errorText) || canCancel ? (
+          <div className="flex flex-wrap items-center gap-1.5">
             {canRetry && !errorText ? retryButton : null}
             {canCancel ? (
               <Button type="button" variant="outline" size="sm" onClick={() => onCancel(task.id)}>
@@ -420,85 +469,8 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
                 {t("tasks.actions.cancel")}
               </Button>
             ) : null}
-            {!isVisionTask && hasImage ? (
-              <IconAction label={t("tasks.actions.download")} icon={Download} onClick={() => void handleDownload()} />
-            ) : null}
-            {!isVisionTask && hasImage ? (
-              <IconAction label={t("tasks.actions.copyImage")} icon={ClipboardCopy} onClick={() => void handleCopyImageFile()} />
-            ) : null}
-            {!isVisionTask && hasImage ? (
-              <IconAction
-                label={t("tasks.actions.editImage")}
-                icon={Wand2}
-                onClick={() => task.imageUrl && onEditImage(task.imageUrl)}
-              />
-            ) : null}
-            {isVisionTask && hasOutputText ? (
-              <IconAction
-                label={t("tasks.actions.useAsPrompt")}
-                icon={Sparkles}
-                onClick={() => task.outputText && onUseAsPrompt(task.outputText)}
-              />
-            ) : null}
-            {!isVisionTask ? (
-              <IconAction label={t("tasks.actions.reuseParams")} icon={SlidersHorizontal} onClick={() => onReuseParams(task)} />
-            ) : null}
-
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={t("tasks.actions.more")}>
-                      <MoreHorizontal aria-hidden="true" />
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent>{t("tasks.actions.more")}</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-48">
-                {isVisionTask ? (
-                  <>
-                    <DropdownMenuItem disabled={!hasOutputText} onSelect={() => void handleCopyOutputText()}>
-                      <Copy aria-hidden="true" />
-                      {t("tasks.actions.copyOutput")}
-                    </DropdownMenuItem>
-                    <DropdownMenuItem disabled={!hasOutputText} onSelect={() => handleDownloadOutputText()}>
-                      <FileDown aria-hidden="true" />
-                      {t("tasks.actions.downloadText")}
-                    </DropdownMenuItem>
-                  </>
-                ) : (
-                  <DropdownMenuItem disabled={!hasImage} onSelect={() => void handleCopyImage()}>
-                    <Link aria-hidden="true" />
-                    {t("tasks.actions.copyImageUrl")}
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem onSelect={() => void handleCopyPrompt()}>
-                  <Copy aria-hidden="true" />
-                  {t("tasks.actions.copyPrompt")}
-                </DropdownMenuItem>
-                <DropdownMenuItem disabled={!hasDebug} onSelect={() => void handleCopyDebug()}>
-                  <Bug aria-hidden="true" />
-                  {t("tasks.actions.copyDebug")}
-                </DropdownMenuItem>
-                {!isVisionTask ? (
-                  <DropdownMenuItem disabled={!hasStoredImage} onSelect={() => handleClearImage()}>
-                    <ImageOff aria-hidden="true" />
-                    {t("tasks.actions.deleteImageCache")}
-                  </DropdownMenuItem>
-                ) : null}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="text-destructive focus:bg-destructive-soft focus:text-destructive"
-                  onSelect={() => onRemove(task.id)}
-                >
-                  <Trash2 aria-hidden="true" />
-                  {t("tasks.actions.delete")}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
           </div>
-        </div>
+        ) : null}
       </div>
     </article>
   );
