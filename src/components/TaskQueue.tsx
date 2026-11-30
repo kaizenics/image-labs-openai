@@ -441,7 +441,7 @@ export const TaskQueue = memo(function TaskQueue({ tasks, actions, onPreview, on
                   </button>
                 ) : null}
                 {collapsed ? null : (
-                  <div className="grid items-start gap-4 sm:grid-cols-2 2xl:grid-cols-3">{section.groups.map(renderGroup)}</div>
+                  <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">{section.groups.map(renderGroup)}</div>
                 )}
               </div>
             );
