@@ -85,19 +85,20 @@ export const TaskQueue = memo(function TaskQueue({
           <p className="max-w-xs text-sm leading-6 text-muted-foreground">{t("tasks.empty")}</p>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="grid items-start gap-4 sm:grid-cols-2 2xl:grid-cols-3">
           {groups.map((group) =>
             group.length > 1 ? (
-              <TaskGroupCard
-                key={group[0].id}
-                tasks={group}
-                onPreview={handlePreview}
-                onRetry={onRetry}
-                onCancel={onCancel}
-                onRemove={onRemove}
-                onReuseParams={onReuseParams}
-                onEditImage={onEditImage}
-              />
+              <div key={group[0].id} className="col-span-full">
+                <TaskGroupCard
+                  tasks={group}
+                  onPreview={handlePreview}
+                  onRetry={onRetry}
+                  onCancel={onCancel}
+                  onRemove={onRemove}
+                  onReuseParams={onReuseParams}
+                  onEditImage={onEditImage}
+                />
+              </div>
             ) : (
               <TaskCard
                 key={group[0].id}
