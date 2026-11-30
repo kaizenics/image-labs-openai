@@ -1,54 +1,44 @@
-import { memo, useState, type ComponentType, type ReactNode } from "react";
+import { memo, type ComponentType, type DragEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Check,
   CircleStop,
   ClipboardCopy,
-  Copy,
   Download,
-  FileDown,
+  GitCompareArrows,
   Image as ImageIcon,
   ImageOff,
-  Link,
+  Layers,
   Loader2,
-  MoreHorizontal,
   RotateCcw,
   ScanText,
   SlidersHorizontal,
   Sparkles,
-  Trash2,
-  Bug,
+  Star,
+  StickyNote,
   Wand2,
 } from "lucide-react";
 import { toast } from "sonner";
-import { copyImage, copyText, downloadImage, downloadText } from "../lib/download";
+import { copyImage, downloadImage } from "../lib/download";
 import { formatCostUsd } from "../lib/pricing";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { Notice } from "./Notice";
+import { DRAG_IMAGE_URL_TYPE, TaskMenu, useTaskActions } from "./taskActions";
 
 import type { ImageTask } from "../types";
 
+export { formatTaskDebug } from "./taskActions";
+
 interface TaskCardProps {
   task: ImageTask;
-  onPreview: (imageUrl: string) => void;
-  onRetry: (id: string) => void;
-  onCancel: (id: string) => void;
-  onRemove: (id: string) => void;
-  onClearImage: (id: string) => void;
-  onReuseParams: (task: ImageTask) => void;
-  onEditImage: (imageUrl: string) => void;
-  onUseAsPrompt: (text: string) => void;
+  selected: boolean;
+  /** Some task is selected, so checkboxes stay visible. */
+  selecting: boolean;
+  /** "What changed" parts relative to the parent task. */
+  diff?: string[];
 }
 
 export const statusStyles: Record<ImageTask["status"], string> = {
@@ -57,6 +47,17 @@ export const statusStyles: Record<ImageTask["status"], string> = {
   success: "border-success/30 bg-success-soft text-success",
   error: "border-destructive/30 bg-destructive-soft text-destructive",
   cancelled: "border-warning/30 bg-warning-soft text-warning",
+};
+
+/** Hidden until hover/focus where a pointer can hover; always shown on touch. */
+export const revealOnHover =
+  "transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:has-[[data-state=open]]:opacity-100";
+
+/** Checkerboard so transparent PNGs read as transparent, not as floating on grey. */
+export const checkerboard = {
+  backgroundImage:
+    "conic-gradient(rgb(128 128 128 / 0.14) 25%, transparent 0 50%, rgb(128 128 128 / 0.14) 0 75%, transparent 0)",
+  backgroundSize: "16px 16px",
 };
 
 /** Status pill. `live` announces changes politely; use it once per task, not per tile. */
@@ -89,22 +90,67 @@ export function IconAction({
   icon: Icon,
   onClick,
   className,
+  pressed,
 }: {
   label: string;
   icon: ComponentType<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }>;
   onClick: () => void;
   className?: string;
+  pressed?: boolean;
 }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button type="button" variant="ghost" size="icon" className={cn("size-8", className)} aria-label={label} onClick={onClick}>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className={cn("size-8", className)}
+          aria-label={label}
+          aria-pressed={pressed}
+          onClick={onClick}
+        >
           <Icon aria-hidden="true" />
         </Button>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
   );
+}
+
+/** Selection checkbox; shift-click selects a range. */
+export function SelectBox({ task, selected, className }: { task: ImageTask; selected: boolean; className?: string }) {
+  const { t } = useTranslation();
+  const { toggleSelect } = useTaskActions();
+  return (
+    <input
+      type="checkbox"
+      checked={selected}
+      aria-label={t("tasks.select.one")}
+      className={cn("pointer-events-auto size-4 cursor-pointer rounded accent-brand", className)}
+      onChange={() => undefined}
+      onClick={(event) => toggleSelect(task.id, event.shiftKey)}
+    />
+  );
+}
+
+export function StarButton({ task, className }: { task: ImageTask; className?: string }) {
+  const { t } = useTranslation();
+  const { toggleStar } = useTaskActions();
+  return (
+    <IconAction
+      label={t(task.starred ? "tasks.actions.unstar" : "tasks.actions.star")}
+      icon={Star}
+      pressed={Boolean(task.starred)}
+      className={cn("pointer-events-auto", task.starred && "text-warning [&_svg]:fill-current", className)}
+      onClick={() => toggleStar(task)}
+    />
+  );
+}
+
+export function startImageDrag(event: DragEvent<HTMLElement>, imageUrl: string) {
+  event.dataTransfer.setData(DRAG_IMAGE_URL_TYPE, imageUrl);
+  event.dataTransfer.effectAllowed = "copy";
 }
 
 export function aspectRatioOf(size: string) {
@@ -128,46 +174,39 @@ export function isI18nKey(value: string) {
   return value.startsWith("tasks.messages.") || value.startsWith("errors.");
 }
 
-export function formatTaskDebug(task: ImageTask, errorText: string) {
-  return JSON.stringify(
-    {
-      id: task.id,
-      status: task.status,
-      error: errorText || undefined,
-      model: task.model,
-      size: task.size,
-      responseFormat: task.responseFormat,
-      imageCached: task.imageCached,
-      imageSize: task.imageSize,
-      outputText: task.outputText,
-      debug: task.debug,
-    },
-
-    null,
-    2,
+export function NoteLine({ note }: { note?: string }) {
+  if (!note) return null;
+  return (
+    <p className="flex items-start gap-1.5 text-xs leading-5 text-muted-foreground">
+      <StickyNote aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      <span className="whitespace-pre-wrap break-words">{note}</span>
+    </p>
   );
 }
 
-export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCancel, onRemove, onClearImage, onReuseParams, onEditImage, onUseAsPrompt }: TaskCardProps) {
+export function DiffLine({ diff }: { diff?: string[] }) {
   const { t } = useTranslation();
-  const [messageKey, setMessageKey] = useState<string>("");
+  if (!diff?.length) return null;
+  return (
+    <p className="flex items-start gap-1.5 font-mono text-xs leading-5 text-muted-foreground" title={t("tasks.diff.title")}>
+      <GitCompareArrows aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
+      <span className="break-words">
+        <span className="sr-only">{t("tasks.diff.title")}: </span>
+        {diff.join(" · ")}
+      </span>
+    </p>
+  );
+}
+
+export const TaskCard = memo(function TaskCard({ task, selected, selecting, diff }: TaskCardProps) {
+  const { t } = useTranslation();
+  const actions = useTaskActions();
   const isVisionTask = task.mode === "vision";
   const hasImage = Boolean(task.imageUrl);
-  const hasStoredImage = hasImage || Boolean(task.imageCached);
   const hasOutputText = Boolean(task.outputText?.trim());
-  const hasDebug = Boolean(task.debug);
 
   const canCancel = task.status === "pending" || task.status === "running";
   const canRetry = task.status === "error" || task.status === "cancelled";
-
-  async function handleCopyImage() {
-    if (!task.imageUrl) {
-      return;
-    }
-
-    await copyText(task.imageUrl);
-    setMessageKey("tasks.messages.imageUrlCopied");
-  }
 
   async function handleCopyImageFile() {
     if (!task.imageUrl) {
@@ -176,43 +215,10 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
 
     try {
       await copyImage(task.imageUrl);
-      setMessageKey("tasks.messages.imageCopied");
+      toast.success(t("tasks.messages.imageCopied"));
     } catch {
       toast.error(t("tasks.messages.imageCopyFailed"));
     }
-  }
-
-  async function handleCopyPrompt() {
-    await copyText(task.prompt);
-    setMessageKey("tasks.messages.promptCopied");
-  }
-
-  async function handleCopyOutputText() {
-    if (!task.outputText) {
-      return;
-    }
-
-    await copyText(task.outputText);
-    setMessageKey("tasks.messages.outputCopied");
-  }
-
-  function handleDownloadOutputText() {
-    if (!task.outputText) {
-      return;
-    }
-
-    downloadText(task.outputText, `openai-ocr-${task.id.slice(0, 8)}`);
-    setMessageKey("tasks.messages.outputDownloadStarted");
-  }
-
-  async function handleCopyDebug() {
-    if (!hasDebug) {
-
-      return;
-    }
-
-    await copyText(formatTaskDebug(task, errorText));
-    setMessageKey("tasks.messages.debugCopied");
   }
 
   async function handleDownload() {
@@ -221,17 +227,7 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
     }
 
     await downloadImage(task.imageUrl, `openai-image-${task.id.slice(0, 8)}`, task.imageMimeType);
-
-    setMessageKey("tasks.messages.downloadStarted");
-  }
-
-  function handleClearImage() {
-    if (!hasStoredImage) {
-      return;
-    }
-
-    onClearImage(task.id);
-    setMessageKey("tasks.messages.imageCacheDeleted");
+    toast.success(t("tasks.messages.downloadStarted"));
   }
 
   const errorText = task.error
@@ -250,66 +246,10 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
         : t("tasks.noImageYet");
 
   const retryButton = (
-    <Button type="button" variant="outline" size="sm" onClick={() => onRetry(task.id)}>
+    <Button type="button" variant="outline" size="sm" onClick={() => actions.retry(task.id)}>
       <RotateCcw aria-hidden="true" />
       {t("tasks.actions.retry")}
     </Button>
-  );
-
-  const actionsMenu = (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={t("tasks.actions.more")}>
-              <MoreHorizontal aria-hidden="true" />
-            </Button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <TooltipContent>{t("tasks.actions.more")}</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end" className="w-48">
-        {isVisionTask ? (
-          <>
-            <DropdownMenuItem disabled={!hasOutputText} onSelect={() => void handleCopyOutputText()}>
-              <Copy aria-hidden="true" />
-              {t("tasks.actions.copyOutput")}
-            </DropdownMenuItem>
-            <DropdownMenuItem disabled={!hasOutputText} onSelect={() => handleDownloadOutputText()}>
-              <FileDown aria-hidden="true" />
-              {t("tasks.actions.downloadText")}
-            </DropdownMenuItem>
-          </>
-        ) : (
-          <DropdownMenuItem disabled={!hasImage} onSelect={() => void handleCopyImage()}>
-            <Link aria-hidden="true" />
-            {t("tasks.actions.copyImageUrl")}
-          </DropdownMenuItem>
-        )}
-        <DropdownMenuItem onSelect={() => void handleCopyPrompt()}>
-          <Copy aria-hidden="true" />
-          {t("tasks.actions.copyPrompt")}
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={!hasDebug} onSelect={() => void handleCopyDebug()}>
-          <Bug aria-hidden="true" />
-          {t("tasks.actions.copyDebug")}
-        </DropdownMenuItem>
-        {!isVisionTask ? (
-          <DropdownMenuItem disabled={!hasStoredImage} onSelect={() => handleClearImage()}>
-            <ImageOff aria-hidden="true" />
-            {t("tasks.actions.deleteImageCache")}
-          </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem
-          className="text-destructive focus:bg-destructive-soft focus:text-destructive"
-          onSelect={() => onRemove(task.id)}
-        >
-          <Trash2 aria-hidden="true" />
-          {t("tasks.actions.delete")}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 
   const costText =
@@ -336,7 +276,12 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
   ].filter(Boolean);
 
   return (
-    <article className="group/card flex flex-col overflow-hidden rounded-lg border bg-card text-card-foreground">
+    <article
+      className={cn(
+        "group/card flex flex-col overflow-hidden rounded-lg border bg-card text-card-foreground",
+        selected && "ring-2 ring-brand",
+      )}
+    >
       <div className="relative border-b bg-muted">
         {isVisionTask ? (
           <div className="flex min-h-48 w-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
@@ -355,24 +300,22 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
         ) : (
           <div
             className="relative max-h-96 w-full"
-            style={{
-              aspectRatio: aspectRatioOf(task.size),
-              // Checkerboard so transparent PNGs read as transparent, not as floating on grey.
-              ...(hasImage && {
-                backgroundImage:
-                  "conic-gradient(rgb(128 128 128 / 0.14) 25%, transparent 0 50%, rgb(128 128 128 / 0.14) 0 75%, transparent 0)",
-                backgroundSize: "16px 16px",
-              }),
-            }}
+            style={{ aspectRatio: aspectRatioOf(task.size), ...(hasImage && checkerboard) }}
           >
             {task.imageUrl ? (
               <button
                 type="button"
                 className="size-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => onPreview(task.imageUrl as string)}
+                onClick={() => actions.preview(task.imageUrl as string)}
                 aria-label={t("tasks.previewGeneratedImage")}
               >
-                <img className="size-full object-contain" src={task.imageUrl} alt={task.prompt} loading="lazy" />
+                <img
+                  className="size-full object-contain"
+                  src={task.imageUrl}
+                  alt={task.prompt}
+                  loading="lazy"
+                  onDragStart={(event) => startImageDrag(event, task.imageUrl as string)}
+                />
               </button>
             ) : canCancel ? (
               <>
@@ -392,6 +335,9 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
         )}
 
         <div className="pointer-events-none absolute inset-x-2 top-2 flex items-center gap-1.5">
+          <span className={cn("grid size-6 place-items-center rounded-md bg-background/85 backdrop-blur", !selecting && revealOnHover)}>
+            <SelectBox task={task} selected={selected} />
+          </span>
           <StatusBadge status={task.status} live className="bg-background/85 backdrop-blur">
             {t(`tasks.status.${task.status}`)}
           </StatusBadge>
@@ -400,24 +346,29 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
               {t("tasks.cache.cachedBadge")}
             </Badge>
           ) : null}
+          <span className={cn("ml-auto rounded-md bg-background/85 backdrop-blur", !task.starred && revealOnHover)}>
+            <StarButton task={task} />
+          </span>
         </div>
 
-        {/* Always visible on touch; revealed on hover/focus where a pointer can hover. */}
-        <div className="absolute bottom-2 right-2 flex items-center gap-0.5 rounded-md border bg-background/85 p-0.5 shadow-sm backdrop-blur transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/card:opacity-100 [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:has-[[data-state=open]]:opacity-100">
+        <div className={cn("absolute bottom-2 right-2 flex items-center gap-0.5 rounded-md border bg-background/85 p-0.5 shadow-sm backdrop-blur", revealOnHover)}>
           {!isVisionTask && hasImage ? (
             <>
               <IconAction label={t("tasks.actions.download")} icon={Download} onClick={() => void handleDownload()} />
               <IconAction label={t("tasks.actions.copyImage")} icon={ClipboardCopy} onClick={() => void handleCopyImageFile()} />
-              <IconAction label={t("tasks.actions.editImage")} icon={Wand2} onClick={() => task.imageUrl && onEditImage(task.imageUrl)} />
+              <IconAction label={t("tasks.actions.editImage")} icon={Wand2} onClick={() => task.imageUrl && actions.editImage(task.imageUrl)} />
             </>
           ) : null}
           {isVisionTask && hasOutputText ? (
-            <IconAction label={t("tasks.actions.useAsPrompt")} icon={Sparkles} onClick={() => task.outputText && onUseAsPrompt(task.outputText)} />
+            <IconAction label={t("tasks.actions.useAsPrompt")} icon={Sparkles} onClick={() => task.outputText && actions.useAsPrompt(task.outputText)} />
           ) : null}
           {!isVisionTask ? (
-            <IconAction label={t("tasks.actions.reuseParams")} icon={SlidersHorizontal} onClick={() => onReuseParams(task)} />
+            <>
+              <IconAction label={t("tasks.actions.moreLikeThis")} icon={Layers} onClick={() => actions.variations(task, 1)} />
+              <IconAction label={t("tasks.actions.reuseParams")} icon={SlidersHorizontal} onClick={() => actions.reuseParams(task)} />
+            </>
           ) : null}
-          {actionsMenu}
+          <TaskMenu task={task} errorText={errorText} />
         </div>
       </div>
 
@@ -438,6 +389,9 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
           </time>
         </p>
 
+        <DiffLine diff={diff} />
+        <NoteLine note={task.note} />
+
         {hasOutputText ? (
           <div className="rounded-md border bg-muted/40">
             <p className="border-b px-3 py-2 text-xs font-medium text-muted-foreground">{t("tasks.outputText")}</p>
@@ -453,18 +407,11 @@ export const TaskCard = memo(function TaskCard({ task, onPreview, onRetry, onCan
           </Notice>
         ) : null}
 
-        {messageKey ? (
-          <p role="status" className="flex items-center gap-1.5 text-xs text-success">
-            <Check aria-hidden="true" className="size-3.5" />
-            {t(messageKey)}
-          </p>
-        ) : null}
-
         {(canRetry && !errorText) || canCancel ? (
           <div className="flex flex-wrap items-center gap-1.5">
             {canRetry && !errorText ? retryButton : null}
             {canCancel ? (
-              <Button type="button" variant="outline" size="sm" onClick={() => onCancel(task.id)}>
+              <Button type="button" variant="outline" size="sm" onClick={() => actions.cancel(task.id)}>
                 <CircleStop aria-hidden="true" />
                 {t("tasks.actions.cancel")}
               </Button>

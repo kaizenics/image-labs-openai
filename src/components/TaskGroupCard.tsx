@@ -1,7 +1,6 @@
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  Bug,
   Check,
   CircleStop,
   ClipboardCopy,
@@ -10,9 +9,9 @@ import {
   Image as ImageIcon,
   ImageOff,
   Loader2,
-  MoreHorizontal,
   RotateCcw,
   SlidersHorizontal,
+  StickyNote,
   Trash2,
   Wand2,
 } from "lucide-react";
@@ -22,39 +21,41 @@ import { formatCostUsd } from "../lib/pricing";
 import type { ImageTask } from "../types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { IconAction, StatusBadge, aspectRatioOf, formatTaskDebug, isI18nKey } from "./TaskCard";
+import { cn } from "@/lib/utils";
+import {
+  DiffLine,
+  IconAction,
+  SelectBox,
+  StarButton,
+  StatusBadge,
+  aspectRatioOf,
+  checkerboard,
+  isI18nKey,
+  revealOnHover,
+  startImageDrag,
+} from "./TaskCard";
+import { TaskMenu, useTaskActions } from "./taskActions";
 
 interface TaskGroupCardProps {
   tasks: ImageTask[];
-  onPreview: (imageUrl: string) => void;
-  onRetry: (id: string) => void;
-  onCancel: (id: string) => void;
-  onRemove: (id: string) => void;
-  onReuseParams: (task: ImageTask) => void;
-  onEditImage: (imageUrl: string) => void;
+  selectedIds: ReadonlySet<string>;
+  selecting: boolean;
+  diff?: string[];
 }
 
 const metaClass = "font-mono text-xs tabular-nums text-muted-foreground";
 
-export const TaskGroupCard = memo(function TaskGroupCard({
-  tasks,
-  onPreview,
-  onRetry,
-  onCancel,
-  onRemove,
-  onReuseParams,
-  onEditImage,
-}: TaskGroupCardProps) {
+export const TaskGroupCard = memo(function TaskGroupCard({ tasks, selectedIds, selecting, diff }: TaskGroupCardProps) {
   const { t } = useTranslation();
+  const {
+    preview: onPreview,
+    retry: onRetry,
+    cancel: onCancel,
+    remove: onRemove,
+    reuseParams: onReuseParams,
+    editImage: onEditImage,
+  } = useTaskActions();
   const [messageKey, setMessageKey] = useState("");
   const first = tasks[0];
   const done = tasks.filter((task) => task.status === "success").length;
@@ -66,11 +67,6 @@ export const TaskGroupCard = memo(function TaskGroupCard({
   async function handleCopyPrompt() {
     await copyText(first.prompt);
     setMessageKey("tasks.messages.promptCopied");
-  }
-
-  async function handleCopyDebug(task: ImageTask) {
-    await copyText(formatTaskDebug(task, errorTextOf(task)));
-    setMessageKey("tasks.messages.debugCopied");
   }
 
   async function handleCopyImageFile(task: ImageTask) {
@@ -112,7 +108,10 @@ export const TaskGroupCard = memo(function TaskGroupCard({
         ) : null}
       </div>
 
-      <p className="mb-4 line-clamp-3 text-sm leading-6">{first.prompt}</p>
+      <p className="mb-2 line-clamp-3 text-sm leading-6">{first.prompt}</p>
+      <div className="mb-4">
+        <DiffLine diff={diff} />
+      </div>
 
       <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
         {tasks.map((task) => {
@@ -120,10 +119,10 @@ export const TaskGroupCard = memo(function TaskGroupCard({
           const isActive = task.status === "pending" || task.status === "running";
           const isFailed = task.status === "error" || task.status === "cancelled";
           return (
-            <li key={task.id} className="flex flex-col gap-1">
+            <li key={task.id} className="group/card flex flex-col gap-1">
               <div
-                className="relative overflow-hidden rounded-lg border bg-muted"
-                style={{ aspectRatio: aspectRatioOf(task.size) }}
+                className={cn("relative overflow-hidden rounded-lg border bg-muted", selectedIds.has(task.id) && "ring-2 ring-brand")}
+                style={{ aspectRatio: aspectRatioOf(task.size), ...(task.imageUrl && checkerboard) }}
               >
                 {task.imageUrl ? (
                   <button
@@ -132,7 +131,13 @@ export const TaskGroupCard = memo(function TaskGroupCard({
                     onClick={() => onPreview(task.imageUrl as string)}
                     aria-label={t("tasks.previewGeneratedImage")}
                   >
-                    <img className="size-full object-contain" src={task.imageUrl} alt={task.prompt} loading="lazy" />
+                    <img
+                      className="size-full object-contain"
+                      src={task.imageUrl}
+                      alt={task.prompt}
+                      loading="lazy"
+                      onDragStart={(event) => startImageDrag(event, task.imageUrl as string)}
+                    />
                   </button>
                 ) : (
                   <>
@@ -167,7 +172,26 @@ export const TaskGroupCard = memo(function TaskGroupCard({
                     </div>
                   </>
                 )}
+                <div className="pointer-events-none absolute inset-x-1.5 top-1.5 flex items-center">
+                  <span
+                    className={cn(
+                      "grid size-6 place-items-center rounded-md bg-background/85 backdrop-blur",
+                      !selecting && revealOnHover,
+                    )}
+                  >
+                    <SelectBox task={task} selected={selectedIds.has(task.id)} />
+                  </span>
+                  <span className={cn("ml-auto rounded-md bg-background/85 backdrop-blur", !task.starred && revealOnHover)}>
+                    <StarButton task={task} />
+                  </span>
+                </div>
               </div>
+              {task.note ? (
+                <p className="flex items-start gap-1 text-xs text-muted-foreground" title={task.note}>
+                  <StickyNote aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+                  <span className="line-clamp-2 break-words">{task.note}</span>
+                </p>
+              ) : null}
               <div className="flex items-center gap-0.5">
                 {isFailed ? (
                   <Button type="button" variant="outline" size="sm" className="h-7 px-2" onClick={() => onRetry(task.id)}>
@@ -189,36 +213,7 @@ export const TaskGroupCard = memo(function TaskGroupCard({
                     />
                   </>
                 ) : null}
-                <DropdownMenu>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <DropdownMenuTrigger asChild>
-                        <Button type="button" variant="ghost" size="icon" className="ml-auto size-8" aria-label={t("tasks.actions.more")}>
-                          <MoreHorizontal aria-hidden="true" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>{t("tasks.actions.more")}</TooltipContent>
-                  </Tooltip>
-                  <DropdownMenuContent align="end" className="w-44">
-                    {task.status === "error" && task.debug ? (
-                      <>
-                        <DropdownMenuItem onSelect={() => void handleCopyDebug(task)}>
-                          <Bug aria-hidden="true" />
-                          {t("tasks.group.copyDebug")}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                      </>
-                    ) : null}
-                    <DropdownMenuItem
-                      className="text-destructive focus:bg-destructive-soft focus:text-destructive"
-                      onSelect={() => onRemove(task.id)}
-                    >
-                      <Trash2 aria-hidden="true" />
-                      {t("tasks.actions.delete")}
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenu>
+                <TaskMenu task={task} errorText={errorText} className="ml-auto size-8" />
               </div>
             </li>
           );
