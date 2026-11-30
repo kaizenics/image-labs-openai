@@ -13,7 +13,8 @@ import {
   type CachedImageRecord,
 } from "../lib/imageCache";
 import { toFriendlyError } from "../lib/errors";
-import { buildCompatibleImageRequest } from "../lib/imageSizing";
+import { buildCompatibleImageRequest, stripGeminiSizeArtifacts } from "../lib/imageSizing";
+import { stripInternalParams } from "../api/requestShaping";
 import { estimateImageCost, estimateTokenCost, extractUsageFromRaw } from "../lib/pricing";
 import { loadTasks, saveTasks } from "../lib/storage";
 import { reportStorageIssue } from "../lib/storageHealth";
@@ -23,7 +24,7 @@ import type { AppSettings, GenerateFormState, ImageCacheStats, ImageTask, InputI
 const BATCH_ID_KEY = "_batchId";
 const BATCH_INDEX_KEY = "_batchIndex";
 
-interface PendingTaskInputs {
+export interface PendingTaskInputs {
   images: File[];
   mask?: File | null;
 }
@@ -557,7 +558,7 @@ export function useImageTasks(settings: AppSettings) {
     };
   }, []);
 
-  function addTasks(form: GenerateFormState, extraParams: Record<string, unknown>) {
+  function addTasks(form: GenerateFormState, extraParams: Record<string, unknown>, parentId?: string) {
     const count = Math.max(1, Math.floor(form.count || 1));
     const now = Date.now();
     const currentSettings = settingsRef.current;
@@ -591,6 +592,7 @@ export function useImageTasks(settings: AppSettings) {
         status: "pending",
         createdAt: now + index,
         groupId,
+        parentId,
         extraParams: compatibleRequest.extraParams,
         inputImageCount: isEdit ? inputImageFiles.length : undefined,
         hasMask: isEdit && maskFile ? true : undefined,
@@ -598,6 +600,65 @@ export function useImageTasks(settings: AppSettings) {
     });
 
     setTasks((current) => [...current, ...newTasks]);
+  }
+
+  /**
+   * Queue `count` new tasks derived from an existing one (variations, rerun on another model,
+   * one-click edits). With `inputs` they run as edits; otherwise as text-to-image.
+   */
+  function enqueueDerivedTasks(input: {
+    parent: ImageTask;
+    count: number;
+    model?: string;
+    prompt?: string;
+    extraParams?: Record<string, unknown>;
+    inputs?: PendingTaskInputs | null;
+  }) {
+    const { parent, inputs } = input;
+    const model = (input.model ?? parent.model).trim();
+    // Size artifacts and batch keys belong to the parent's request, not the new one.
+    const base = stripGeminiSizeArtifacts(
+      parent.model,
+      input.prompt ?? parent.prompt,
+      parent.extraParams && stripInternalParams(parent.extraParams),
+    );
+    const compatible = buildCompatibleImageRequest({
+      model,
+      prompt: base.prompt,
+      size: parent.size,
+      extraParams: { ...base.extraParams, ...input.extraParams },
+    });
+    const isEdit = Boolean(inputs?.images.length);
+    const groupId = createTaskId();
+    const now = Date.now();
+    const count = Math.max(1, Math.floor(input.count));
+
+    const newTasks: ImageTask[] = Array.from({ length: count }, (_, index) => {
+      const id = createTaskId();
+      if (isEdit && inputs) pendingInputsRef.current.set(id, inputs);
+      return {
+        id,
+        mode: isEdit ? "edit" : "generate",
+        prompt: compatible.prompt,
+        model,
+        size: compatible.size,
+        responseFormat: settingsRef.current.responseFormat,
+        status: "pending",
+        createdAt: now + index,
+        groupId,
+        parentId: parent.id,
+        extraParams: compatible.extraParams,
+        inputImageCount: isEdit ? inputs?.images.length : undefined,
+        hasMask: isEdit && inputs?.mask ? true : undefined,
+      };
+    });
+
+    setTasks((current) => [...current, ...newTasks]);
+  }
+
+  /** User-owned fields only (star, note); request state stays owned by the queue. */
+  function patchTask(id: string, patch: Pick<ImageTask, "starred" | "note">) {
+    setTasks((current) => current.map((task) => (task.id === id ? { ...task, ...patch } : task)));
   }
 
   function addVisionTask(form: VisionFormState, extraParams: Record<string, unknown>) {
@@ -889,6 +950,8 @@ export function useImageTasks(settings: AppSettings) {
     addTasks,
     addVisionTask,
     addBatchTasks,
+    enqueueDerivedTasks,
+    patchTask,
     retryBatchErrors,
     retryTask,
 
