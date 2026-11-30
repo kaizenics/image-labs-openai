@@ -8,6 +8,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test": "node scripts/taskDiff.test.mjs",
     "predeploy": "npm run build",
     "deploy": "gh-pages -d dist"
   },
