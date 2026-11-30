@@ -25,7 +25,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { Notice } from "./Notice";
 import { DRAG_IMAGE_URL_TYPE, TaskMenu, useTaskActions } from "./taskActions";
 
 import type { ImageTask } from "../types";
@@ -245,12 +244,18 @@ export const TaskCard = memo(function TaskCard({ task, selected, selecting, diff
         ? t("tasks.generating")
         : t("tasks.noImageYet");
 
-  const retryButton = (
-    <Button type="button" variant="outline" size="sm" onClick={() => actions.retry(task.id)}>
+  // Retry / Cancel live inside the media box, so failed and running cards keep the same height.
+  const stateActions = canRetry ? (
+    <Button type="button" variant="outline" size="sm" className="pointer-events-auto" onClick={() => actions.retry(task.id)}>
       <RotateCcw aria-hidden="true" />
       {t("tasks.actions.retry")}
     </Button>
-  );
+  ) : canCancel ? (
+    <Button type="button" variant="outline" size="sm" className="pointer-events-auto" onClick={() => actions.cancel(task.id)}>
+      <CircleStop aria-hidden="true" />
+      {t("tasks.actions.cancel")}
+    </Button>
+  ) : null;
 
   const costText =
     task.estimatedCostUsd != null
@@ -278,13 +283,14 @@ export const TaskCard = memo(function TaskCard({ task, selected, selecting, diff
   return (
     <article
       className={cn(
-        "group/card flex flex-col overflow-hidden rounded-lg border bg-card text-card-foreground",
+        "group/card flex h-full flex-col overflow-hidden rounded-lg border bg-card text-card-foreground",
         selected && "ring-2 ring-brand",
       )}
     >
-      <div className="relative border-b bg-muted">
+      {/* One fixed media box for every state, so cards in a row line up. */}
+      <div className="relative aspect-[4/3] w-full border-b bg-muted">
         {isVisionTask ? (
-          <div className="flex min-h-48 w-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
+          <div className="flex size-full flex-col items-center justify-center gap-3 p-4 text-center text-sm text-muted-foreground">
             {task.inputThumbnail ? (
               <img className="size-20 rounded-md border object-cover" src={task.inputThumbnail} alt={t("tasks.fields.inputImages")} />
             ) : (
@@ -292,16 +298,11 @@ export const TaskCard = memo(function TaskCard({ task, selected, selecting, diff
                 <ScanText aria-hidden="true" className="size-5" />
               </span>
             )}
-            <span className="flex items-center gap-1.5 text-xs">
-              {task.status === "running" ? <Loader2 aria-hidden="true" className="size-3.5 animate-spin text-brand" /> : null}
-              {placeholderText}
-            </span>
+            <span className="text-xs">{placeholderText}</span>
+            {stateActions}
           </div>
         ) : (
-          <div
-            className="relative max-h-96 w-full"
-            style={{ aspectRatio: aspectRatioOf(task.size), ...(hasImage && checkerboard) }}
-          >
+          <div className="relative size-full" style={hasImage ? checkerboard : undefined}>
             {task.imageUrl ? (
               <button
                 type="button"
@@ -320,15 +321,22 @@ export const TaskCard = memo(function TaskCard({ task, selected, selecting, diff
             ) : canCancel ? (
               <>
                 <Skeleton className="absolute inset-0 rounded-none" />
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
-                  <Loader2 aria-hidden="true" className="size-5 animate-spin text-brand" />
+                {/* The status badge already spins; no second spinner here. */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-4 text-center text-xs text-muted-foreground">
                   {placeholderText}
+                  {stateActions}
                 </div>
               </>
             ) : (
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center text-xs text-muted-foreground">
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
                 {canRetry ? <ImageOff aria-hidden="true" className="size-5" /> : <ImageIcon aria-hidden="true" className="size-5" />}
-                {placeholderText}
+                <span
+                  className={cn("line-clamp-3 break-words", task.status === "error" && "text-destructive")}
+                  title={errorText || undefined}
+                >
+                  {errorText || placeholderText}
+                </span>
+                {stateActions}
               </div>
             )}
           </div>
@@ -401,23 +409,7 @@ export const TaskCard = memo(function TaskCard({ task, selected, selecting, diff
           </div>
         ) : null}
 
-        {errorText ? (
-          <Notice variant={task.status === "cancelled" ? "warning" : "error"} action={canRetry ? retryButton : undefined}>
-            <span className="break-words">{errorText}</span>
-          </Notice>
-        ) : null}
-
-        {(canRetry && !errorText) || canCancel ? (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {canRetry && !errorText ? retryButton : null}
-            {canCancel ? (
-              <Button type="button" variant="outline" size="sm" onClick={() => actions.cancel(task.id)}>
-                <CircleStop aria-hidden="true" />
-                {t("tasks.actions.cancel")}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
+        {isVisionTask && errorText ? <p className="line-clamp-3 break-words text-xs text-destructive">{errorText}</p> : null}
       </div>
     </article>
   );

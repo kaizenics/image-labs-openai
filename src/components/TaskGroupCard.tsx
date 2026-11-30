@@ -8,7 +8,6 @@ import {
   Download,
   Image as ImageIcon,
   ImageOff,
-  Loader2,
   RotateCcw,
   SlidersHorizontal,
   StickyNote,
@@ -143,9 +142,7 @@ export const TaskGroupCard = memo(function TaskGroupCard({ tasks, selectedIds, s
                   <>
                     {isActive ? <Skeleton className="absolute inset-0 rounded-none" /> : null}
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center text-xs text-muted-foreground">
-                      {isActive ? (
-                        <Loader2 aria-hidden="true" className="size-5 animate-spin text-brand" />
-                      ) : isFailed ? (
+                      {isActive ? null : isFailed ? (
                         <ImageOff aria-hidden="true" className="size-5" />
                       ) : (
                         <ImageIcon aria-hidden="true" className="size-5" />
